@@ -74,8 +74,6 @@ h1{font-family:var(--fun);font-weight:400;font-size:clamp(32px,5.4vh,58px);line-
 .seat .no{font-family:var(--pix);font-size:clamp(10px,1.7vh,16px);color:var(--mut)}
 .seat .e{font-size:clamp(17px,2.9vh,30px);line-height:1}
 .seat .n{font-size:clamp(16px,2.7vh,28px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.seat.next{border:2px solid var(--yl);box-shadow:0 0 14px rgba(255,225,74,.6)}
-.seat.next .no{color:var(--yl)}
 .seat.on{border:2px solid var(--c);background:color-mix(in srgb,var(--c) 30%,#080b28)}
 .seat.pop{animation:pop .5s cubic-bezier(.2,1.7,.4,1)}
 .seat.me{border:3px solid var(--yl);background:#6b5300;box-shadow:0 0 24px var(--yl)}
@@ -172,9 +170,12 @@ dialog p{margin:8px 0 16px;color:var(--tx2);line-height:1.5}
    출발 순서는 무작위로 섞고, 누가 먼저 들어올지는 부딪히는 계산이라 미리 알 수 없어요. */
 const rnd = n => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
 const PB = {
-  W:1000, R:27, G:900, H:1/240, top:-330, gate:300, goal:5260, L:5420,
+  W:1000, R:27, G:900, H:1/240, top:-330, gate:300, goal:5800, L:5980,
   walls:[], pegs:[], rotors:[], flips:[], balls:[], t:0, order:0, started:false, shake:0, onHit:null, onFinish:null,
-  course(){
+  /* 맨 아래 구멍 = 테이블. 자리가 다 찬 구멍은 뚜껑이 닫히고, 그 위의 공은 열린 구멍 쪽으로 밀려가요. */
+  tables:[4,4,4,4], fill:[],
+  course(tables){
+    if (tables) this.tables = tables; this.fill = this.tables.map(() => 0);
     const W = [], P = [], Ro = [], F = [], s = (x1, y1, x2, y2) => W.push({ x1, y1, x2, y2 });
     s(60, this.top, 60, this.L); s(940, this.top, 940, this.L); s(60, this.top, 940, this.top);
     const kick = (y, d) => { s(60, y - 70, 60 + d, y); s(60 + d, y, 60, y + 70); s(940, y - 70, 940 - d, y); s(940 - d, y, 940, y + 70); };
@@ -196,11 +197,17 @@ const PB = {
     s(60, 4090, 640, 4240); s(940, 4370, 360, 4520);
     P.push({ x:500, y:4700, r:44, bump:true, c:2 });
     flip(4970, 222, .4);
+    s(60, 5090, 405, 5230); s(940, 5090, 595, 5230);
+    P.push({ x:500, y:5350, r:42, bump:true, kick:true, c:1 });
+    for (const x of [150,325,500,675,850]) P.push({ x, y:5550, r:20, star:true });
+    const T = this.tables.length, pw = 880 / T; for (let i = 1; i < T; i++) s(60 + pw * i, this.goal - 60, 60 + pw * i, this.L);
     this.walls = W; this.pegs = P; this.rotors = Ro; this.flips = F;
     this.zones = [[640,'BUMPER'],[1590,'STAR PINS'],[2240,'SLIDE'],[2770,'SPINNER'],[3370,'BUMPER 2'],[4040,'SLIDE 2'],[4800,'LAST FLIPPER']];
   },
-  setup(people){ // people: [{i,name,char,color}]
-    this.course(); const a = people.slice();
+  slot(x){ return Math.max(0, Math.min(this.tables.length - 1, Math.floor((x - 60) / (880 / this.tables.length)))); },
+  open(i){ return this.fill[i] < this.tables[i]; },
+  setup(people, tables){ // people: [{i,name,char,color}]
+    this.course(tables); const a = people.slice();
     for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
     const cols = Math.floor(880 / (2 * this.R + 8)), gap = 880 / cols;
     this.balls = a.map((p, i) => ({ ...p, x:60 + gap * (i % cols + .5) + Math.random() * 4 - 2, y:this.gate - this.R - 6 - Math.floor(i / cols) * (2 * this.R + 6), vx:0, vy:0, best:-999, bt:0, fin:0 }));
@@ -219,10 +226,10 @@ const PB = {
   },
   flipA(f, t){ const q = (t + f.ph) % 1.9, u = q < .09 ? q / .09 : q < .2 ? 1 : q < .5 ? 1 - (q - .2) / .3 : 0, k = .42 - .85 * u; return f.side > 0 ? k : Math.PI - k; },
   /* 폰으로 하기: 폰마다 따로 계산하면 결과가 달라질 수 있어서, 진행자 기기에서 한 판을 미리 돌려 공의 움직임을 1초에 24번씩 적어 두고 모두가 그 기록을 똑같이 틀어요. */
-  record(people){
+  record(people, tables){
     const n = people.length, keep = this.onFinish, keepHit = this.onHit, fins = [], go = 58; let s = 0, fast = -1, out = '';
     const B = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', put = v => { v = Math.max(0, Math.min(4095, Math.round(v))); out += B[v >> 6] + B[v & 63]; };
-    this.setup(people); this.onHit = null; this.onFinish = b => fins.push([b.i, s + 1]); const byI = this.balls.slice().sort((a, b) => a.i - b.i);
+    this.setup(people, tables); this.onHit = null; this.onFinish = b => fins.push([b.i, s + 1, b.table]); const byI = this.balls.slice().sort((a, b) => a.i - b.i);
     while (true) {
       for (const b of byI) { put(b.x * 4); put((b.y - this.top) / 1.5); }
       if (fins.length === n || s > 24 * 120) break;
@@ -231,7 +238,7 @@ const PB = {
       for (let k = fast < 0 ? 10 : 40; k--;) this.step();
       s++;
     }
-    byI.filter(b => !b.fin).sort((a, b) => b.y - a.y).forEach(b => fins.push([b.i, s]));
+    byI.filter(b => !b.fin).sort((a, b) => b.y - a.y).forEach(b => { const t = this.tables.findIndex((n, i) => this.fill[i] < n); this.fill[t]++; fins.push([b.i, s, t]); });
     this.onFinish = keep; this.onHit = keepHit;
     return { go, fast, len:s, fins, tr:out };
   },
@@ -254,7 +261,8 @@ const PB = {
         const d2 = dx * dx + dy * dy; if (d2 >= m * m) continue; const d = Math.sqrt(d2) || 1e-6, nx = dx / d, ny = dy / d; b.x = p.x + nx * m; b.y = p.y + ny * m;
         const vn = b.vx * nx + b.vy * ny; if (vn < 0) { b.vx -= 1.7 * vn * nx; b.vy -= 1.7 * vn * ny; }
         if (p.bump) { const a = Math.atan2(ny, nx) + (Math.random() - .5) * .5; b.vx += Math.cos(a) * 330; b.vy += Math.sin(a) * 330; } // 범퍼는 통! 하고 밀어내요
-        else b.vx += (Math.random() - .5) * 60;
+        if (p.kick) b.vx = (Math.random() < .5 ? -1 : 1) * (20 + Math.random() * 500); // 구멍 앞 범퍼: 왼쪽·오른쪽 반반으로 튕겨서 한쪽 테이블에 쏠리지 않게
+        if (!p.bump) b.vx += (Math.random() - .5) * 60;
         if (this.started && (p.bump || vn < -150)) this.onHit?.(p);
       }
       for (const r of this.rotors) { const cx = Math.cos(r.a) * r.len / 2, cy = Math.sin(r.a) * r.len / 2; this.seg(b, r.x - cx, r.y - cy, r.x + cx, r.y + cy, .45, r); }
@@ -262,7 +270,14 @@ const PB = {
       if (this.started) {
         if (b.y > b.best + 25) { b.best = b.y; b.bt = this.t; }
         else if (this.t - b.bt > 4) { b.vx += (Math.random() - .5) * 700; b.vy = -300; b.bt = this.t - 2; } // 끼인 공은 살짝 튕겨 줘요
-        if (b.y > this.goal) { b.fin = ++this.order; this.onFinish?.(b); }
+        if (b.y > this.goal - 330) { // 구멍 근처: 닫힌 구멍 위에서는 가까운 열린 구멍으로 밀어 줘요
+          const i = this.slot(b.x), pw = 880 / this.tables.length;
+          if (!this.open(i)) {
+            if (b.y > this.goal - 64 - R) { b.y = this.goal - 64 - R; if (b.vy > 0) b.vy = -Math.max(260, b.vy * .55); this.onLid?.(i); }
+            let to = -1; for (let j = 0; j < this.tables.length; j++) if (this.open(j) && (to < 0 || Math.abs(j - i) < Math.abs(to - i))) to = j;
+            if (to >= 0) b.vx += Math.sign(60 + pw * (to + .5) - b.x) * 700 * h;
+          } else if (b.y > this.goal) { b.fin = ++this.order; b.table = i; b.seat = this.fill[i]++; this.onFinish?.(b); }
+        }
       }
     }
     const n = live.length, m = 2 * R; live.sort((a, b) => a.y - b.y);
@@ -316,7 +331,6 @@ function mapHtml(tables, seated, opt = {}){
 const setCols = (el, n) => el.style.setProperty('--cols', n <= 1 ? 1 : n <= 6 ? 2 : 3);
 const seatEl = k => $(`#mapP .seat[data-k="${k}"]`);
 function sit(k, p){ const s = seatEl(k); if (!s) return; s.className = 'seat on pop'; s.style.setProperty('--c', p.color); s.innerHTML = `<span class="e">${p.char}</span><span class="n">${esc(p.name)}</span>`; }
-function markNext(k){ document.querySelectorAll('#mapP .next').forEach(e => e.classList.remove('next')); seatEl(k)?.classList.add('next'); }
 
 /* 지우는 버튼은 한 번 더 눌러야 움직여요 (실수 방지) */
 function twice(b, ask, fn){ if (b.dataset.sure) { delete b.dataset.sure; b.textContent = b.dataset.t0; fn(); return; }
@@ -341,8 +355,9 @@ function show(mode){
   $('#mScr').classList.toggle('on', !R.on); $('#mPhone').classList.toggle('on', R.on);
   $('#bEdit').hidden = $('#bAgain').hidden = !done || guest; $('#bClose').hidden = !(R.on && R.host) || mode === 'play';
   $('#bQr').hidden = !done || R.on || !/^https?:$/.test(location.protocol) || !!window.SEAT_PREVIEW;
-  $('#bGo').hidden = done || (set && guest) || (mode === 'play' && R.on && !G.me); $('#bGo').disabled = false; $('#bGo').textContent = set ? '추첨 시작' : R.on ? '1등 공 보기' : '빨리 감기';
-  $('#info').textContent = set ? '핀볼에서 먼저 골인한 공부터 1번 자리에 앉아요' : ''; $('#msg').textContent = ''; $('#msg').className = '';
+  $('#bGo').hidden = done || guest || (mode === 'play' && R.on && !G.me); // 링크로 들어온 참석자에게는 진행 버튼을 보여 주지 않아요
+  $('#bGo').disabled = false; $('#bGo').textContent = set ? '추첨 시작' : R.on ? '1등 공 보기' : '빨리 감기';
+  $('#info').textContent = set ? '핀볼에서 공이 빠진 구멍이 내 테이블이에요' : ''; $('#msg').textContent = ''; $('#msg').className = '';
   if (set) drawSetup();
 }
 $('#names').value = S.text;
@@ -362,16 +377,16 @@ function start(){
   if (R.on) return startRoom();
   G.run = null; G.me = null; G.list = names().map(person); if (G.list.length < 2 || cap() < G.list.length) return;
   G.tables = S.tables.slice(); S.result = null; save();
-  PB.setup(G.list); show('play'); setCols($('#mapP'), G.tables.length); $('#mapP').innerHTML = mapHtml(G.tables, []);
+  PB.setup(G.list, G.tables); show('play'); setCols($('#mapP'), G.tables.length); $('#mapP').innerHTML = mapHtml(G.tables, []);
   Object.assign(G, { phase:'ready', at:performance.now(), fast:false, cam:null, acc:0, last:0, sat:0, flies:[], beep:0, order:[] }); $('#fly').innerHTML = '';
-  $('#info').textContent = '곧 출발해요'; $('#bGo').disabled = true; markNext(0);
+  $('#info').textContent = '곧 출발해요'; $('#bGo').disabled = true;
 }
 PB.onHit = p => { const now = performance.now(); p.hit = now; if (now - G.hitT > 70) { G.hitT = now; Snd.tone(p.bump ? 340 + Math.random() * 160 : 1400 + Math.random() * 500, p.bump ? .09 : .04, 'square', p.bump ? .05 : .025); } };
 PB.onFinish = b => {
-  const k = b.fin - 1, n = PB.balls.length; G.order[k] = b;
+  const t = b.table, k = seatNo(G.tables, t, b.seat), n = PB.balls.length; b.k = k; G.order.push(b);
   const c = $('#can').getBoundingClientRect(), el = document.createElement('div'); el.className = 'fb'; el.style.background = b.color; el.textContent = b.char; $('#fly').appendChild(el);
   const v = G.view; G.flies.push({ b, k, el, t:performance.now(), x:c.left + v.ox + b.x * v.s, y:Math.max(c.top + 30, Math.min(c.bottom - 30, c.top + (b.y - G.cam) * v.s)) });
-  let t = 0, a = 0; while (a + G.tables[t] <= k) a += G.tables[t++];
+  if (!PB.open(t)) setTimeout(() => Snd.tone(150, .25, 'square', .07), 200);
   const me = G.me && b.i === G.me.i;
   if (me) { G.banner = { big:'내 자리는', small:`${t + 1}번 테이블!`, color:b.color, t:performance.now(), dur:3200 }; $('#bGo').hidden = true; Snd.up(); try { navigator.vibrate?.([80, 60, 80, 60, 200]); } catch (e) {} }
   else if (!(G.banner?.dur && performance.now() - G.banner.t < G.banner.dur)) G.banner = { big:`${t + 1}번 테이블`, small:`${b.char} ${b.name}`, color:b.color, t:performance.now() };
@@ -384,7 +399,7 @@ function frame(now){
   const dt = Math.min(.05, (now - (G.last || now)) / 1000); G.last = now;
   if (G.run) replay(now);
   else if (G.phase === 'ready') { const q = Math.floor((now - G.at) / 800); PB.shake = Math.min(3, q) / 3 + .2;
-    if (q >= 3) { G.phase = 'run'; PB.go(); G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); $('#bGo').disabled = false; $('#info').textContent = '출발! 첫 번째 자리는 누구?'; }
+    if (q >= 3) { G.phase = 'run'; PB.go(); G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); $('#bGo').disabled = false; $('#info').textContent = '출발! 어느 테이블로 갈까요?'; }
     else if (q + 1 > G.beep) { G.beep = q + 1; G.banner = { big:String(3 - q), small:'', color:'#ffe14a', t:now }; Snd.tone(440, .15, 'square', .08); } }
   const left = PB.balls.length - PB.order;
   if (!G.run && G.phase !== 'end') { G.acc += dt * (left === 1 && G.phase === 'run' ? 4 : G.fast ? 2.5 : 1); let k = 0; while (G.acc >= PB.H && k++ < 60) { PB.step(); G.acc -= PB.H; } if (k >= 60) G.acc = 0; } // 마지막 한 명은 자리가 정해졌으니 빨리 내려와요
@@ -392,15 +407,15 @@ function frame(now){
     const e = q * q * (3 - 2 * q), x = f.x + (s.left + s.width / 2 - f.x) * e, y = f.y + (s.top + s.height / 2 - f.y) * e - Math.sin(q * Math.PI) * 130;
     f.el.style.transform = `translate(${x}px,${y}px) scale(${1 - .3 * q})`;
     if (q === 1) { f.done = true; f.el.remove(); sit(f.k, f.b); G.sat++; Snd.tone(880, .08, 'square', .05); } }
-  if (G.phase === 'run') markNextOnce(PB.order);
   if (G.phase === 'run' && G.sat === PB.balls.length) { G.phase = 'end'; G.at = now; Snd.end();
-    const res = { tables:G.tables, seats:G.order.map(b => ({ i:b.i, name:b.name })) }; if (R.on) R.res = res; else { S.result = res; save(); } }
+    const res = { tables:G.tables, seats:G.order.map(b => ({ i:b.i, name:b.name, k:b.k })) }; if (R.on) R.res = res; else { S.result = res; save(); } }
   if (G.phase === 'end' && now - G.at > 900) return finish();
   paint(now);
 }
-let nextK = -1; function markNextOnce(k){ if (k !== nextK) { nextK = k; markNext(k); } }
-function finish(){ const r = R.on ? R.res : S.result; show('done'); setCols($('#mapP'), r.tables.length); $('#mapP').innerHTML = mapHtml(r.tables, r.seats.map(x => person(x.name, x.i))); $('#info').textContent = `${r.seats.length}명 자리가 모두 정해졌어요`; nextK = -1;
-  const k = G.me && R.on ? r.seats.findIndex(x => x.i === G.me.i) : -1; if (k >= 0) { seatEl(k)?.classList.add('me'); $('#mine').hidden = false; $('#mine').innerHTML = `${esc(r.seats[k].name)}님 자리<b>${tableOf(r.tables, k) + 1}번 테이블</b>`; } }
+const seatNo = (tables, t, j) => tables.slice(0, t).reduce((a, b) => a + b, 0) + j;
+const seated = r => { const a = []; r.seats.forEach((x, i) => a[x.k ?? i] = person(x.name, x.i)); return a; };
+function finish(){ const r = R.on ? R.res : S.result; show('done'); setCols($('#mapP'), r.tables.length); $('#mapP').innerHTML = mapHtml(r.tables, seated(r)); $('#info').textContent = `${r.seats.length}명 자리가 모두 정해졌어요`;
+  const k = G.me && R.on ? r.seats.findIndex(x => x.i === G.me.i) : -1, sk = r.seats[k]?.k ?? k; if (k >= 0) { seatEl(sk)?.classList.add('me'); $('#mine').hidden = false; $('#mine').innerHTML = `${esc(r.seats[k].name)}님 자리<b>${tableOf(r.tables, sk) + 1}번 테이블</b>`; } }
 function tableOf(tables, k){ let t = 0, a = 0; while (a + tables[t] <= k) a += tables[t++]; return t; }
 
 /* ---------- 그리기 (무거운 빛 번짐·이모지·글씨는 한 번만 그려 두고 붙여 넣어요) ---------- */
@@ -429,7 +444,11 @@ function paint(now){
   x.save(); x.beginPath(); x.rect(0, 0, cw, ch); x.clip(); x.translate(ox, -cy * s); x.scale(s, s);
   x.fillStyle = 'rgba(6,8,30,.72)'; x.fillRect(60, cy, 880, vh);
   x.font = `30px ${PIX}`; x.textAlign = 'center'; x.fillStyle = 'rgba(51,240,255,.26)'; for (const [y, t] of PB.zones) if (vis(y, 40)) x.fillText(t, 500, y);
-  if (vis(PB.goal, 200)) { for (let i = 0; i < 22; i++) for (let j = 0; j < 2; j++) { x.fillStyle = (i + j) % 2 ? '#ffe14a' : '#1a1450'; x.fillRect(60 + i * 40, PB.goal + j * 20, 40, 20); } x.font = `44px ${PIX}`; x.fillStyle = '#ffe14a'; x.fillText('GOAL', 500, PB.goal + 112); }
+  if (vis(PB.goal, 260)) { // 테이블 구멍: 번호와 남은 자리, 다 차면 뚜껑
+    const n = PB.tables.length, pw = 880 / n, fs = Math.min(64, pw * .3);
+    PB.tables.forEach((c, i) => { const x0 = 60 + pw * i, ok = PB.open(i), y = PB.goal - 60; x.fillStyle = ok ? 'rgba(255,225,74,.13)' : 'rgba(255,79,216,.16)'; x.fillRect(x0, y, pw, 260);
+      x.fillStyle = ok ? '#ffe14a' : '#ff9be6'; x.font = `${fs}px ${FUN}`; x.fillText(`${i + 1}번`, x0 + pw / 2, PB.goal + 50); x.font = `${fs * .62}px ${FUN}`; x.fillStyle = '#fff'; x.fillText(ok ? `${c - PB.fill[i]}자리` : '만석', x0 + pw / 2, PB.goal + 50 + fs * .85);
+      if (!ok) { x.beginPath(); x.moveTo(x0 + 6, y - 4); x.lineTo(x0 + pw - 6, y - 4); neon(x, '#ff4fd8', 14); } }); }
   x.lineCap = x.lineJoin = 'round'; x.beginPath(); for (const w of PB.walls) { if (Math.max(w.y1, w.y2) < cy - 20 || Math.min(w.y1, w.y2) > cy + vh + 20) continue; x.moveTo(w.x1, w.y1); x.lineTo(w.x2, w.y2); } neon(x, '#33f0ff', 8);
   if (!PB.started) { x.setLineDash([24, 14]); x.strokeStyle = Math.floor(now / 300) % 2 ? '#ff4fd8' : '#ffe14a'; x.lineWidth = 9; x.beginPath(); x.moveTo(60, PB.gate); x.lineTo(940, PB.gate); x.stroke(); x.setLineDash([]); }
   PB.pegs.forEach((p, i) => { if (!vis(p.y, 120)) return; const im = pegSpr(p, i, px), q = p.hit ? (now - p.hit) / 220 : 1, z = p.bump && q < 1 ? 1 + .14 * (1 - q) : 1; x.drawImage(im, p.x - im.w * z / 2, p.y - im.h * z / 2, im.w * z, im.h * z);
@@ -458,7 +477,7 @@ function stars(now){ if (now - stT < 50) return; stT = now; const c = $('#stars'
 
 /* ---------- 버튼 ---------- */
 function main(){ if (S.mode === 'setup') { if (!(R.on && !R.host) && !$('#bGo').disabled) start(); }
-  else if (R.on) { if (S.mode === 'play' && G.me) { R.follow = R.follow === 'me' ? 'lead' : 'me'; $('#bGo').textContent = R.follow === 'me' ? '1등 공 보기' : '내 공 보기'; } }
+  else if (R.on) { if (R.host && S.mode === 'play' && G.me) { R.follow = R.follow === 'me' ? 'lead' : 'me'; $('#bGo').textContent = R.follow === 'me' ? '1등 공 보기' : '내 공 보기'; } }
   else if (S.mode === 'play' && G.phase === 'run') { G.fast = !G.fast; $('#bGo').textContent = G.fast ? '보통 속도' : '빨리 감기'; } }
 $('#bGo').onclick = e => { main(); e.currentTarget.blur(); };
 $('#bAgain').onclick = e => { e.currentTarget.blur(); twice(e.currentTarget, '한 번 더 누르면 다시 뽑아요', () => { if (!R.on) S.tables = S.result.tables.slice(); start(); }); };
@@ -544,7 +563,7 @@ $('#bClose').onclick = e => twice(e.currentTarget, '한 번 더 누르면 이름
 
 async function startRoom(){
   const P = R.players; if (P.length < 2 || cap() < P.length) return; $('#bGo').disabled = $('#bAgain').disabled = true;
-  const list = P.map((p, i) => ({ id:p.id, name:p.name })), rec = PB.record(list.map((p, i) => person(p.name, i)));
+  const list = P.map((p, i) => ({ id:p.id, name:p.name })), rec = PB.record(list.map((p, i) => person(p.name, i)), S.tables);
   try { await DB.set(rp('run'), { id:uid(8), at:DB.now() + 2500, tables:S.tables, list, ...rec }); } catch (e) { $('#bGo').disabled = false; say('시작하지 못했어요. 다시 눌러 주세요.'); }
   $('#bAgain').disabled = false;
 }
@@ -554,10 +573,11 @@ function play(v){
   const D = {}; [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'].forEach((c, i) => D[c] = i);
   const T = new Uint16Array(v.tr.length / 2); for (let i = 0; i < T.length; i++) T[i] = D[v.tr[2 * i]] << 6 | D[v.tr[2 * i + 1]];
   G.run = { ...v, T, fi:0 };
-  if (DB.now() - v.at > (v.len / 24 + 2) * 1000) { R.res = { tables:G.tables, seats:v.fins.map(([i]) => ({ i, name:G.list[i].name })) }; return finish(); } // 다 끝난 뒤 들어온 사람은 결과부터
-  PB.course(); PB.balls = G.list.map(p => ({ ...p, x:0, y:0, fin:0 })); PB.order = 0; PB.started = false;
-  Object.assign(G, { phase:'ready', at:performance.now(), cam:null, last:0, sat:0, flies:[], beep:0, banner:null }); $('#fly').innerHTML = ''; nextK = -1; placeAt(0);
-  show('play'); setCols($('#mapP'), G.tables.length); $('#mapP').innerHTML = mapHtml(G.tables, []); markNext(0); $('#info').textContent = '곧 출발해요'; scrollTo(0, 0);
+  const n = G.tables.map(() => 0);
+  if (DB.now() - v.at > (v.len / 24 + 2) * 1000) { R.res = { tables:G.tables, seats:v.fins.map(([i, , t]) => ({ i, name:G.list[i].name, k:seatNo(G.tables, t, n[t]++) })) }; return finish(); } // 다 끝난 뒤 들어온 사람은 결과부터
+  PB.course(G.tables); PB.balls = G.list.map(p => ({ ...p, x:0, y:0, fin:0 })); PB.order = 0; PB.started = false;
+  Object.assign(G, { phase:'ready', at:performance.now(), cam:null, last:0, sat:0, flies:[], beep:0, banner:null }); $('#fly').innerHTML = ''; placeAt(0);
+  show('play'); setCols($('#mapP'), G.tables.length); $('#mapP').innerHTML = mapHtml(G.tables, []); $('#info').textContent = '곧 출발해요'; scrollTo(0, 0);
 }
 function placeAt(f){ const r = G.run, n = PB.balls.length, a = Math.max(0, Math.min(r.len, Math.floor(f))), b = Math.min(r.len, a + 1), q = Math.max(0, Math.min(1, f - a)), v = (s, i) => r.T[(s * n + i >> 0) * 2], w = (s, i) => r.T[(s * n + i) * 2 + 1];
   PB.balls.forEach((c, i) => { if (c.fin) return; c.x = (v(a, i) * (1 - q) + v(b, i) * q) / 4; c.y = (w(a, i) * (1 - q) + w(b, i) * q) * 1.5 + PB.top; }); }
@@ -565,19 +585,19 @@ function replay(now){
   const r = G.run, f = (DB.now() - r.at) / 1000 * 24; if (G.phase === 'end') return;
   if (f < 0) { placeAt(0); return; }
   if (f < r.go) { const q = Math.min(2, Math.floor(f / 19.2)); if (q + 1 > G.beep) { G.beep = q + 1; G.banner = { big:String(3 - q), small:'', color:'#ffe14a', t:now }; Snd.tone(440, .15, 'square', .08); } }
-  else if (!PB.started) { PB.started = true; G.phase = 'run'; G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); $('#info').textContent = G.me ? '노란 테두리가 내 공이에요' : '출발! 첫 번째 자리는 누구?'; }
+  else if (!PB.started) { PB.started = true; G.phase = 'run'; G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); $('#info').textContent = G.me ? '노란 테두리가 내 공이에요' : '출발! 어느 테이블로 갈까요?'; }
   placeAt(f);
   const t = (r.fast >= 0 && f > r.fast ? r.fast + (f - r.fast) * 4 : f) / 24, t0 = r.go / 24;
   if (PB.started) { PB.rotors.forEach((o, i) => o.a = [0, 1.2, .5][i] + o.w * (t - t0)); for (const o of PB.flips) o.a = PB.flipA(o, t); }
   for (const b of PB.balls) if (!b.fin && PB.started) for (const p of PB.pegs) if (Math.abs(b.y - p.y) < 110 && Math.hypot(b.x - p.x, b.y - p.y) < p.r + PB.R + 7 && !(now - p.hit < 220)) { if (Math.abs(p.y - (G.cam ?? 0) - 400) < 700) PB.onHit(p); else p.hit = now; }
-  while (r.fi < r.fins.length && f >= r.fins[r.fi][1]) { const b = PB.balls[r.fins[r.fi++][0]]; b.fin = ++PB.order; PB.onFinish(b); }
+  while (r.fi < r.fins.length && f >= r.fins[r.fi][1]) { const [i, , t] = r.fins[r.fi++], b = PB.balls[i]; b.fin = ++PB.order; b.table = t; b.seat = PB.fill[t]++; PB.onFinish(b); }
 }
 /* 미리보기에서만: 예시 참석자가 하나씩 들어와요 */
 function bots(){ const N = names().slice(0, 15); N.forEach((n, i) => setTimeout(() => { if (R.on && !R.players.some(p => p.name === n)) DB.set(rp('players/bot' + i), { name:n, t:DB.now() }); }, 700 + i * 450)); }
 
 /* ---------- 자리표 QR: 결과를 주소의 # 뒤에 담아요 (서버에 저장하지 않음) ---------- */
-const pack = r => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify([r.tables, r.seats.map(x => [x.i, x.name])])))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const unpack = s => { const [t, a] = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); return { tables:t.slice(0, 10).map(n => Math.max(1, Math.min(8, n | 0))), seats:a.slice(0, MAXN).map(([i, n]) => ({ i:Math.max(0, i | 0), name:String(n).slice(0, 10) })) }; };
+const pack = r => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify([r.tables, r.seats.map((x, i) => [x.i, x.name, x.k ?? i])])))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unpack = s => { const [t, a] = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); return { tables:t.slice(0, 10).map(n => Math.max(1, Math.min(8, n | 0))), seats:a.slice(0, MAXN).map(([i, n, k], j) => ({ i:Math.max(0, i | 0), name:String(n).slice(0, 10), k:k ?? j })) }; };
 async function qrSvg(text){ if (!window.qrcode) await script('https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'); const q = qrcode(0, 'L'); q.addData(text); q.make(); return q.createSvgTag({ cellSize:4, margin:0, scalable:true }); }
 $('#bQr').onclick = async () => {
   try { $('#qr').innerHTML = await qrSvg(location.href.split('#')[0] + '#r=' + pack(S.result)); $('#dlg').showModal();
@@ -588,7 +608,7 @@ $('#qrX').onclick = () => $('#dlg').close();
 let shared = null; try { if (location.hash.startsWith('#r=')) shared = unpack(location.hash.slice(3)); } catch (e) {}
 if (shared) { // QR로 들어온 사람: 자리표만 보여 줘요
   S.result = shared; finish(); $('#seg').hidden = true; $('#bar').hidden = true; $('#info').textContent = '내 이름을 눌러 보세요';
-  $('#mapP').onclick = e => { const s = e.target.closest('.seat.on'); if (!s) return; document.querySelectorAll('.me').forEach(m => m.classList.remove('me')); s.classList.add('me'); const k = +s.dataset.k; let t = 0, a = 0; while (a + shared.tables[t] <= k) a += shared.tables[t++]; $('#info').textContent = `${shared.seats[k].name}님은 ${t + 1}번 테이블이에요`; };
+  $('#mapP').onclick = e => { const s = e.target.closest('.seat.on'); if (!s) return; document.querySelectorAll('.me').forEach(m => m.classList.remove('me')); s.classList.add('me'); const k = +s.dataset.k, t = tableOf(shared.tables, k); $('#info').textContent = `${seated(shared)[k].name}님은 ${t + 1}번 테이블이에요`; };
 } else if (/^[a-z0-9]{6}$/.test(new URLSearchParams(location.search).get('r') || '')) { // 링크로 들어온 참석자 (방을 만든 기기면 진행자)
   const code = new URLSearchParams(location.search).get('r'); $('#setup').hidden = true; $('#seg').hidden = true; $('#bar').hidden = true; $('#info').textContent = '들어가는 중이에요';
   (async () => { try { await connect(); const m = await DB.get(`rooms/S${code}/meta`); $('#bar').hidden = false; if (m) enter(code, S.room === code); else { R.on = true; closed(); } }
