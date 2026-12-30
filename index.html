@@ -82,6 +82,8 @@ button.chip{color:#fff}
 .seat .no{font-family:var(--pix);font-size:clamp(10px,1.7vh,16px);color:var(--mut)}
 .seat .e{font-size:clamp(17px,2.9vh,30px);line-height:1}
 .seat .n{font-size:clamp(16px,2.7vh,28px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seat .k{display:none;font-family:var(--fun);color:var(--yl);font-size:clamp(15px,2.6vh,26px);white-space:nowrap}
+body.done .seat .k{display:block}
 .seat.on{border:2px solid var(--c);background:color-mix(in srgb,var(--c) 30%,#080b28)}
 .seat.pop{animation:pop .5s cubic-bezier(.2,1.7,.4,1)}
 .seat.me{border:3px solid var(--yl);background:#6b5300;box-shadow:0 0 24px var(--yl)}
@@ -99,6 +101,9 @@ body.done .seat .n{font-size:clamp(17px,3.5vh,38px)}
 body.done .seat .e{font-size:clamp(18px,3.6vh,38px)}
 #fly{position:fixed;left:0;top:0;z-index:5;pointer-events:none}
 .fb{position:absolute;left:0;top:0;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:30px;line-height:1;will-change:transform}
+#ruleF{display:flex;flex-direction:column;gap:10px;text-align:left}
+#ruleF h2,#ruleF>p{text-align:center;margin:0}
+#ruleF input{width:100%;padding:12px;border:2px solid var(--cy);border-radius:10px;background:#080b28;color:#fff;font-size:18px}
 /* QR */
 dialog{margin:auto;border:4px solid var(--cy);border-radius:16px;background:#0b0f33;color:#fff;padding:26px;text-align:center;max-width:min(460px,92vw)}
 dialog::backdrop{background:rgba(0,0,0,.7)}
@@ -132,6 +137,7 @@ dialog p{margin:8px 0 16px;color:var(--tx2);line-height:1.5}
   .map{--cols:1!important}
   body.play:not(.done) .map{--cols:2!important}
   body.done .seat{height:52px}
+  body.done .row:has(.seat:nth-child(3)) .e{display:none}
   body.done .map,#mapS{row-gap:30px}
 }
 </style>
@@ -168,6 +174,7 @@ dialog p{margin:8px 0 16px;color:var(--tx2);line-height:1.5}
       <h2>테이블</h2>
       <div class="bar" id="presets"></div>
       <div class="map" id="mapS" style="flex:1"></div>
+      <button class="btn" id="bRule" style="align-self:flex-start">배정 조건</button>
     </div>
   </section>
   <section id="play" hidden><div id="board"><canvas id="can"></canvas></div><div class="map" id="mapP"></div></section>
@@ -180,6 +187,9 @@ dialog p{margin:8px 0 16px;color:var(--tx2);line-height:1.5}
   </div>
 </div>
 <div id="fly"></div>
+<dialog id="ruleD"><form id="ruleF"><h2>배정 조건</h2><p>두 칸의 사람은 다른 테이블에 앉아요.<br>이 화면은 진행자에게만 보여요.</p>
+  <label class="lab" for="ruA">이 사람은</label><input id="ruA" autocomplete="off"><label class="lab" for="ruB">이 사람들과 다른 테이블에 (쉼표로 이어 적기)</label><input id="ruB" autocomplete="off">
+  <p class="small" id="ruM"></p><div class="bar"><button class="btn" type="button" id="ruX">조건 지우기</button><button class="btn">저장</button></div></form></dialog>
 <dialog id="dlg"><h2>폰으로 내 자리 보기</h2><p>QR을 찍고 내 이름을 누르면<br>내 자리가 반짝여요.</p><div id="qr"></div><button class="btn" id="qrX">닫기</button></dialog>
 <script id="engine">
 /* 핀볼 물리. 16명 안팎이 모두 골인하는 데 약 30초 걸리는 코스예요.
@@ -317,10 +327,31 @@ const person = (name, i) => ({ i, name, char:CHARS[i % CHARS.length], color:COLO
 const S = { text:'', tables:[4,4,4,4], manual:false, result:null, mode:'setup' };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
 S.mode = 'setup';
+const enc = o => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const dec = s => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
+/* 배정 조건: 진행자 기기에만 저장해요. 서버·초대 링크·결과에는 들어가지 않고, 이 저장소는 공개라 실제 이름을 코드에 적지 않아요.
+   S.rule = { a:'이 사람', b:'다른 테이블에 앉을 사람들(쉼표)' } */
+const words = t => String(t || '').split(/[,\n\t/]+/).map(x => x.replace(/\s+/g, '').slice(0, 10)).filter(Boolean);
+let ruleNew = false;
+function rule(list){ const a = words(S.rule?.a), b = words(S.rule?.b); if (!a.length || !b.length) return null;
+  const f = w => list.flatMap((n, i) => n.replace(/\s+/g, '').includes(w) ? [i] : []), A = [...new Set(a.flatMap(f))], B = [...new Set(b.flatMap(f))].filter(i => !A.includes(i));
+  return { A, B, miss:[...a, ...b].filter(w => !f(w).length) }; }
+/* 핀볼 한 판을 먼저 돌린 뒤, 어느 공이 누구인지를 조건에 맞을 때까지 다시 섞어요. 공의 움직임은 그대로예요. 못 맞추면 null */
+function draw(list, tables){
+  const c = rule(list.map(p => p.name)), rec = PB.record(list, tables), n = list.length; if (!c || !c.A.length || !c.B.length) return rec;
+  const T = []; rec.fins.forEach(([i, , t]) => T[i] = t); const q = list.map((_, i) => i); let hit = false; // q[사람] = 그 사람이 맡을 공
+  for (let k = 0; k < 20000 && !hit; k++) { for (let i = n - 1; i > 0; i--) { const j = rnd(i + 1); [q[i], q[j]] = [q[j], q[i]]; }
+    const at = c.B.map(i => T[q[i]]); if (c.A.some(i => at.includes(T[q[i]]))) continue;
+    hit = k > 8000 || at.length < 3 || new Set(at).size > 1; } // 나머지 사람들도 한 테이블에 다 몰리지 않게 (자리가 안 되면 이 부분만 양보)
+  if (!hit) return null;
+  const inv = []; q.forEach((b, i) => inv[b] = i); const out = [], w = n * 4;
+  for (let o = 0; o < rec.tr.length; o += w) for (let i = 0; i < n; i++) out.push(rec.tr.substr(o + q[i] * 4, 4));
+  return { ...rec, fins:rec.fins.map(([b, f, t]) => [inv[b], f, t]), tr:out.join('') };
+}
 /* 폰으로 하기 방 상태 */
 const R = { on:false, host:false, code:'', pid:'', players:[], runId:null, res:null, follow:'me' };
 const mePl = () => R.players.find(p => p.id === R.pid);
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ text:S.text, tables:S.tables, manual:S.manual, result:S.result, room:S.room, pid:S.pid })); } catch (e) {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ text:S.text, tables:S.tables, manual:S.manual, result:S.result, room:S.room, pid:S.pid, rule:S.rule })); } catch (e) {} };
 const count = () => R.on ? R.players.length : names().length;
 const names = () => S.text.split(/[\n,\t]+/).map(s => s.trim().slice(0, 10)).filter(Boolean).slice(0, MAXN);
 const cap = () => S.tables.reduce((a, b) => a + b, 0);
@@ -338,7 +369,7 @@ const Snd = { c:null,
 function mapHtml(tables, seated, opt = {}){
   let no = 0;
   return tables.map((n, t) => {
-    const seat = () => { const k = no++, p = seated[k]; return p ? `<div class="seat on" data-k="${k}" style="--c:${p.color}"><span class="e">${p.char}</span><span class="n">${esc(p.name)}</span></div>`
+    const seat = () => { const k = no++, p = seated[k]; return p ? `<div class="seat on" data-k="${k}" style="--c:${p.color}"><span class="k">${k + 1}번</span><span class="e">${p.char}</span><span class="n">${esc(p.name)}</span></div>`
       : `<div class="seat" data-k="${k}"><span class="no">${k + 1}</span></div>`; };
     const up = Math.ceil(n / 2), a = Array.from({ length:up }, seat).join(''), b = Array.from({ length:n - up }, seat).join('');
     return `<div class="tb"><div class="row">${a}</div><div class="desk">${opt.edit ? `<button data-t="${t}" data-d="-1" aria-label="${t + 1}번 테이블 자리 줄이기">−</button>` : ''}<span>${t + 1}번 테이블${opt.edit ? ` ${n}명` : ''}</span>${opt.edit ? `<button data-t="${t}" data-d="1" aria-label="${t + 1}번 테이블 자리 늘리기">+</button>` : ''}</div><div class="row">${b}</div></div>`;
@@ -346,7 +377,7 @@ function mapHtml(tables, seated, opt = {}){
 }
 const setCols = (el, n) => el.style.setProperty('--cols', n <= 1 ? 1 : n <= 6 ? 2 : 3);
 const seatEl = k => $(`#mapP .seat[data-k="${k}"]`);
-function sit(k, p){ const s = seatEl(k); if (!s) return; s.className = 'seat on pop'; s.style.setProperty('--c', p.color); s.innerHTML = `<span class="e">${p.char}</span><span class="n">${esc(p.name)}</span>`; }
+function sit(k, p){ const s = seatEl(k); if (!s) return; s.className = 'seat on pop'; s.style.setProperty('--c', p.color); s.innerHTML = `<span class="k">${k + 1}번</span><span class="e">${p.char}</span><span class="n">${esc(p.name)}</span>`; }
 
 /* 지우는 버튼은 한 번 더 눌러야 움직여요 (실수 방지) */
 function twice(b, ask, fn){ if (b.dataset.sure) { delete b.dataset.sure; b.textContent = b.dataset.t0; fn(); return; }
@@ -362,7 +393,14 @@ function drawSetup(){
   const m = $('#msg'), bad = n < 2 || c < n; m.className = bad ? 'bad' : '';
   m.textContent = n < 2 ? (R.on ? '2명 이상 들어오면 시작할 수 있어요.' : '참석자를 2명 이상 적어 주세요.') : c < n ? `자리가 ${n - c}개 모자라요. 테이블의 + 버튼으로 늘려 주세요.` : c > n ? `${n}명, 자리 ${c}개. ${c - n}자리는 비어요.` : `${n}명, 자리 ${c}개로 딱 맞아요.`;
   $('#bGo').disabled = bad;
+  const ru = rule(R.on ? R.players.map(p => p.name) : names()); $('#bRule').textContent = !ru ? '배정 조건' : ru.miss.length ? '배정 조건: 이름 확인' : '배정 조건 켜짐';
+  if (ruleNew) { m.className = ''; m.textContent = '배정 조건을 이 기기에 저장했어요.'; }
 }
+/* 시작 전 확인: 조건에 적은 이름이 참석자에 없으면 한 번 더 물어봐요 */
+let sureT = 0;
+function ruleOk(){ const c = rule(R.on ? R.players.map(p => p.name) : names()); if (!c || !c.miss.length || Date.now() - sureT < 6000) { sureT = 0; return true; }
+  sureT = Date.now(); say('배정 조건에 적은 이름 중 참석자에 없는 이름이 있어요. 그대로 하려면 한 번 더 눌러 주세요.'); return false; }
+const NOFIT = '배정 조건을 지킬 수 없는 테이블 구성이에요. 테이블을 늘려 주세요.';
 let view = 'home'; // 첫 화면('home') 또는 폰 없이 한 화면으로 하기('screen')
 function show(mode){
   S.mode = mode; document.body.className = mode === 'setup' ? '' : mode === 'done' ? 'play done' : 'play';
@@ -392,11 +430,9 @@ $('#mapS').onclick = e => { const b = e.target.closest('button'); if (!b) return
 const G = { phase:'', at:0, fast:false, cam:null, acc:0, last:0, sat:0, flies:[], banner:null, hitT:0, beep:0, list:[], tables:[] };
 function start(){
   if (R.on) return startRoom();
-  G.run = null; G.me = null; G.list = names().map(person); if (G.list.length < 2 || cap() < G.list.length) return;
-  G.tables = S.tables.slice(); S.result = null; save();
-  PB.setup(G.list, G.tables); show('play'); setCols($('#mapP'), G.tables.length); $('#mapP').innerHTML = mapHtml(G.tables, []);
-  Object.assign(G, { phase:'ready', at:performance.now(), fast:false, cam:null, acc:0, last:0, sat:0, flies:[], beep:0, order:[] }); $('#fly').innerHTML = '';
-  $('#info').textContent = '곧 출발해요'; $('#bGo').disabled = true;
+  const L = names().map(person); if (L.length < 2 || cap() < L.length || !ruleOk()) return;
+  const rec = draw(L, S.tables); if (!rec) return say(NOFIT);
+  S.result = null; save(); play({ at:Date.now(), tables:S.tables.slice(), list:L, local:true, ...rec }); G.fast = false; $('#bGo').disabled = true;
 }
 PB.onHit = p => { const now = performance.now(); p.hit = now; if (now - G.hitT > 70) { G.hitT = now; Snd.tone(p.bump ? 340 + Math.random() * 160 : 1400 + Math.random() * 500, p.bump ? .09 : .04, 'square', p.bump ? .05 : .025); } };
 PB.onFinish = b => {
@@ -405,21 +441,16 @@ PB.onFinish = b => {
   const v = G.view; G.flies.push({ b, k, el, t:performance.now(), x:c.left + v.ox + b.x * v.s, y:Math.max(c.top + 30, Math.min(c.bottom - 30, c.top + (b.y - G.cam) * v.s)) });
   if (!PB.open(t)) setTimeout(() => Snd.tone(150, .25, 'square', .07), 200);
   const me = G.me && b.i === G.me.i;
-  if (me) { G.banner = { big:'내 자리는', small:`${t + 1}번 테이블!`, color:b.color, t:performance.now(), dur:3200 }; $('#bGo').hidden = true; Snd.up(); try { navigator.vibrate?.([80, 60, 80, 60, 200]); } catch (e) {} }
-  else if (!(G.banner?.dur && performance.now() - G.banner.t < G.banner.dur)) G.banner = { big:`${t + 1}번 테이블`, small:`${b.char} ${b.name}`, color:b.color, t:performance.now() };
+  if (me) { G.banner = { big:'내 자리는', small:`${t + 1}번 테이블 ${k + 1}번!`, color:b.color, t:performance.now(), dur:3200 }; $('#bGo').hidden = true; Snd.up(); try { navigator.vibrate?.([80, 60, 80, 60, 200]); } catch (e) {} }
+  else if (!(G.banner?.dur && performance.now() - G.banner.t < G.banner.dur)) G.banner = { big:`${t + 1}번 테이블 ${k + 1}번`, small:`${b.char} ${b.name}`, color:b.color, t:performance.now() };
   Snd.tone(660 + b.fin * 30, .12, 'triangle', .16); Snd.tone(990 + b.fin * 30, .16, 'triangle', .14, .09);
   $('#info').textContent = b.fin < n ? `${b.fin}명 앉음, ${n - b.fin}명 남음` : '모두 앉았어요!';
 };
 function frame(now){
   requestAnimationFrame(frame); stars(now);
   if (S.mode !== 'play') return;
-  const dt = Math.min(.05, (now - (G.last || now)) / 1000); G.last = now;
-  if (G.run) replay(now);
-  else if (G.phase === 'ready') { const q = Math.floor((now - G.at) / 800); PB.shake = Math.min(3, q) / 3 + .2;
-    if (q >= 3) { G.phase = 'run'; PB.go(); G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); $('#bGo').disabled = false; $('#info').textContent = '출발! 어느 테이블로 갈까요?'; }
-    else if (q + 1 > G.beep) { G.beep = q + 1; G.banner = { big:String(3 - q), small:'', color:'#ffe14a', t:now }; Snd.tone(440, .15, 'square', .08); } }
-  const left = PB.balls.length - PB.order;
-  if (!G.run && G.phase !== 'end') { G.acc += dt * (left === 1 && G.phase === 'run' ? 4 : G.fast ? 2.5 : 1); let k = 0; while (G.acc >= PB.H && k++ < 60) { PB.step(); G.acc -= PB.H; } if (k >= 60) G.acc = 0; } // 마지막 한 명은 자리가 정해졌으니 빨리 내려와요
+
+  replay(now);
   for (const f of G.flies) { if (f.done) continue; const q = Math.min(1, (now - f.t) / 750), s = seatEl(f.k)?.getBoundingClientRect(); if (!s) continue;
     const e = q * q * (3 - 2 * q), x = f.x + (s.left + s.width / 2 - f.x) * e, y = f.y + (s.top + s.height / 2 - f.y) * e - Math.sin(q * Math.PI) * 130;
     f.el.style.transform = `translate(${x}px,${y}px) scale(${1 - .3 * q})`;
@@ -432,7 +463,7 @@ function frame(now){
 const seatNo = (tables, t, j) => tables.slice(0, t).reduce((a, b) => a + b, 0) + j;
 const seated = r => { const a = []; r.seats.forEach((x, i) => a[x.k ?? i] = person(x.name, x.i)); return a; };
 function finish(){ const r = R.on ? R.res : S.result; show('done'); setCols($('#mapP'), r.tables.length); $('#mapP').innerHTML = mapHtml(r.tables, seated(r)); $('#info').textContent = `${r.seats.length}명 자리가 모두 정해졌어요`;
-  const k = G.me && R.on ? r.seats.findIndex(x => x.i === G.me.i) : -1, sk = r.seats[k]?.k ?? k; if (k >= 0) { seatEl(sk)?.classList.add('me'); $('#mine').hidden = false; $('#mine').innerHTML = `${esc(r.seats[k].name)}님 자리<b>${tableOf(r.tables, sk) + 1}번 테이블</b>`; } }
+  const k = G.me && R.on ? r.seats.findIndex(x => x.i === G.me.i) : -1, sk = r.seats[k]?.k ?? k; if (k >= 0) { seatEl(sk)?.classList.add('me'); $('#mine').hidden = false; $('#mine').innerHTML = `${esc(r.seats[k].name)}님 자리<b>${tableOf(r.tables, sk) + 1}번 테이블 ${sk + 1}번</b>`; } }
 function tableOf(tables, k){ let t = 0, a = 0; while (a + tables[t] <= k) a += tables[t++]; return t; }
 
 /* ---------- 그리기 (무거운 빛 번짐·이모지·글씨는 한 번만 그려 두고 붙여 넣어요) ---------- */
@@ -544,7 +575,7 @@ async function hostRoom(){
 }
 function enter(code, host){
   R.on = true; R.host = host; R.code = code; R.players = []; R.runId = null; R.pid = S.pid = S.pid || uid(10); save();
-  if (new URLSearchParams(location.search).get('demo')) try { R.pid = sessionStorage.getItem('gb-seat-pid') || uid(10); sessionStorage.setItem('gb-seat-pid', R.pid); } catch (e) {} // 연습용: 탭마다 다른 사람 G.me = null;
+  if (new URLSearchParams(location.search).get('demo')) try { R.pid = sessionStorage.getItem('gb-seat-pid') || uid(10); sessionStorage.setItem('gb-seat-pid', R.pid); } catch (e) {}; G.me = null; // 연습용: 탭마다 다른 사람
   try { if (host && !window.SEAT_PREVIEW) history.replaceState(null, '', roomUrl()); } catch (e) {}
   show('setup'); if (host) invite(); wake();
   offs = [ DB.on(rp('players'), v => { R.players = Object.entries(v || {}).map(([id, p]) => ({ id, name:String(p?.name || '').slice(0, 10), t:p?.t || 0, held:!!p?.held })).filter(p => p.name).sort((a, b) => a.t - b.t).slice(0, MAXN);
@@ -588,7 +619,7 @@ $('#addF').onsubmit = async e => { e.preventDefault(); const f = $('#addName'), 
 $('#addName').onpaste = e => { const v = e.clipboardData?.getData('text') || ''; if (!/[\n\t]/.test(v)) return; e.preventDefault(); e.target.value = [e.target.value, ...v.split(/[\n\t]+/)].map(x => x.trim()).filter(Boolean).join(', '); }; // 엑셀에서 복사한 명단도 한 번에
 $('#chips').onclick = e => { const x = e.target.closest('[data-x]'), m = e.target.closest('[data-me]'); if (x) DB.set(rp('players/' + x.dataset.x), null); else if (m) { const p = R.players.find(q => q.id === m.dataset.me); if (p) claim(p).catch(() => say('들어가지 못했어요. 다시 눌러 주세요.')); } };
 /* 다른 기기에서 진행하기: 진행자 전용 링크 (참석자에게 보내면 안 돼요) */
-$('#hostLink').onclick = async e => { const b = e.currentTarget, m = await DB.get(rp('meta')); let h = m.h; if (!h) { h = uid(10); await DB.set(rp('meta'), { ...m, h }); } const u = new URL(roomUrl()); u.searchParams.set('h', h); u.searchParams.set('p', R.pid);
+$('#hostLink').onclick = async e => { const b = e.currentTarget, m = await DB.get(rp('meta')); let h = m.h; if (!h) { h = uid(10); await DB.set(rp('meta'), { ...m, h }); } const u = new URL(roomUrl()); u.searchParams.set('h', h); u.searchParams.set('p', R.pid); if (S.rule) u.hash = 'c=' + enc([S.rule.a, S.rule.b]);
   try { $('#dlg h2').textContent = '다른 기기에서 진행하기'; $('#dlg p').innerHTML = '진행할 폰으로 이 QR을 찍으면<br>그 폰에도 추첨 시작 버튼이 나와요.<br>참석자에게는 보내지 마세요.'; $('#qr').innerHTML = await qrSvg(u.href); $('#dlg').showModal(); } catch (er) { say('QR을 만들지 못했어요. 인터넷 연결을 확인해 주세요.'); } b.blur(); };
 $('#mPhone').onclick = () => { if (!R.on) hostRoom(); };
 $('#mScr').onclick = () => { view = 'screen'; if (S.result?.seats?.length) finish(); else show('setup'); };
@@ -596,8 +627,9 @@ $('#bHome').onclick = () => { if (R.on) leave(); view = 'home'; show('setup'); }
 $('#bClose').onclick = e => twice(e.currentTarget, '한 번 더 누르면 이름을 모두 지우고 닫아요', async () => { const p = rp(''); leave(); S.room = null; save(); view = 'home'; show('setup'); await DB.set(p, null); });
 
 async function startRoom(){
-  const P = R.players; if (P.length < 2 || cap() < P.length) return; $('#bGo').disabled = $('#bAgain').disabled = true;
-  const list = P.map((p, i) => ({ id:p.id, name:p.name })), rec = PB.record(list.map((p, i) => person(p.name, i)), S.tables);
+  const P = R.players; if (P.length < 2 || cap() < P.length || !ruleOk()) return; $('#bGo').disabled = $('#bAgain').disabled = true;
+  const list = P.map((p, i) => ({ id:p.id, name:p.name })), rec = draw(list.map((p, i) => person(p.name, i)), S.tables);
+  if (!rec) { $('#bGo').disabled = $('#bAgain').disabled = false; return say(NOFIT); }
   try { await DB.set(rp('run'), { id:uid(8), at:DB.now() + 2500, tables:S.tables, list, ...rec }); } catch (e) { $('#bGo').disabled = false; say('시작하지 못했어요. 다시 눌러 주세요.'); }
   $('#bAgain').disabled = false;
 }
@@ -608,7 +640,7 @@ function play(v){
   const T = new Uint16Array(v.tr.length / 2); for (let i = 0; i < T.length; i++) T[i] = D[v.tr[2 * i]] << 6 | D[v.tr[2 * i + 1]];
   G.run = { ...v, T, fi:0 };
   const n = G.tables.map(() => 0);
-  if (DB.now() - v.at > (v.len / 24 + 2) * 1000) { R.res = { tables:G.tables, seats:v.fins.map(([i, , t]) => ({ i, name:G.list[i].name, k:seatNo(G.tables, t, n[t]++) })) }; return finish(); } // 다 끝난 뒤 들어온 사람은 결과부터
+  if (!v.local && DB.now() - v.at > (v.len / 24 + 2) * 1000) { R.res = { tables:G.tables, seats:v.fins.map(([i, , t]) => ({ i, name:G.list[i].name, k:seatNo(G.tables, t, n[t]++) })) }; return finish(); } // 다 끝난 뒤 들어온 사람은 결과부터
   PB.course(G.tables); PB.balls = G.list.map(p => ({ ...p, x:0, y:0, fin:0 })); PB.order = 0; PB.started = false;
   Object.assign(G, { phase:'ready', at:performance.now(), cam:null, last:0, sat:0, flies:[], beep:0, banner:null }); $('#fly').innerHTML = ''; placeAt(0);
   show('play'); setCols($('#mapP'), G.tables.length); $('#mapP').innerHTML = mapHtml(G.tables, []); $('#info').textContent = '곧 출발해요'; scrollTo(0, 0);
@@ -616,10 +648,10 @@ function play(v){
 function placeAt(f){ const r = G.run, n = PB.balls.length, a = Math.max(0, Math.min(r.len, Math.floor(f))), b = Math.min(r.len, a + 1), q = Math.max(0, Math.min(1, f - a)), v = (s, i) => r.T[(s * n + i >> 0) * 2], w = (s, i) => r.T[(s * n + i) * 2 + 1];
   PB.balls.forEach((c, i) => { if (c.fin) return; c.x = (v(a, i) * (1 - q) + v(b, i) * q) / 4; c.y = (w(a, i) * (1 - q) + w(b, i) * q) * 1.5 + PB.top; }); }
 function replay(now){
-  const r = G.run, f = (DB.now() - r.at) / 1000 * 24; if (G.phase === 'end') return;
+  const r = G.run; if (r.local && G.fast) r.at -= (now - (r.p || now)) * 1.5; r.p = now; const f = ((r.local ? Date.now() : DB.now()) - r.at) / 1000 * 24; if (G.phase === 'end') return;
   if (f < 0) { placeAt(0); return; }
   if (f < r.go) { const q = Math.min(2, Math.floor(f / 19.2)); if (q + 1 > G.beep) { G.beep = q + 1; G.banner = { big:String(3 - q), small:'', color:'#ffe14a', t:now }; Snd.tone(440, .15, 'square', .08); } }
-  else if (!PB.started) { PB.started = true; G.phase = 'run'; G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); $('#info').textContent = G.me ? '노란 테두리가 내 공이에요' : '출발! 어느 테이블로 갈까요?'; }
+  else if (!PB.started) { PB.started = true; G.phase = 'run'; G.banner = { big:'GO!', small:'', color:'#5dff8a', t:now }; Snd.up(); if (r.local) $('#bGo').disabled = false; $('#info').textContent = G.me ? '노란 테두리가 내 공이에요' : '출발! 어느 테이블로 갈까요?'; }
   placeAt(f);
   const t = (r.fast >= 0 && f > r.fast ? r.fast + (f - r.fast) * 4 : f) / 24, t0 = r.go / 24;
   if (PB.started) { PB.rotors.forEach((o, i) => o.a = [0, 1.2, .5][i] + o.w * (t - t0)); for (const o of PB.flips) o.a = PB.flipA(o, t); }
@@ -630,19 +662,23 @@ function replay(now){
 function bots(){ const N = names().slice(0, 15); N.forEach((n, i) => setTimeout(() => { if (R.on && !R.players.some(p => p.name === n)) DB.set(rp('players/bot' + i), { name:n, t:DB.now() }); }, 700 + i * 450)); }
 
 /* ---------- 자리표 QR: 결과를 주소의 # 뒤에 담아요 (서버에 저장하지 않음) ---------- */
-const pack = r => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify([r.tables, r.seats.map((x, i) => [x.i, x.name, x.k ?? i])])))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const unpack = s => { const [t, a] = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); return { tables:t.slice(0, 10).map(n => Math.max(1, Math.min(8, n | 0))), seats:a.slice(0, MAXN).map(([i, n, k], j) => ({ i:Math.max(0, i | 0), name:String(n).slice(0, 10), k:k ?? j })) }; };
+const pack = r => enc([r.tables, r.seats.map((x, i) => [x.i, x.name, x.k ?? i])]);
+const unpack = s => { const [t, a] = dec(s); return { tables:t.slice(0, 10).map(n => Math.max(1, Math.min(8, n | 0))), seats:a.slice(0, MAXN).map(([i, n, k], j) => ({ i:Math.max(0, i | 0), name:String(n).slice(0, 10), k:k ?? j })) }; };
 async function qrSvg(text){ if (!window.qrcode) await script('https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'); const q = qrcode(0, 'L'); q.addData(text); q.make(); return q.createSvgTag({ cellSize:4, margin:0, scalable:true }); }
 $('#bQr').onclick = async () => {
   try { $('#qr').innerHTML = await qrSvg(location.href.split('#')[0] + '#r=' + pack(S.result)); $('#dlg h2').textContent = '폰으로 내 자리 보기'; $('#dlg p').innerHTML = 'QR을 찍고 내 이름을 누르면<br>내 자리가 반짝여요.'; $('#dlg').showModal();
   } catch (e) { $('#msg').className = 'bad'; $('#msg').textContent = 'QR을 만들지 못했어요. 인터넷 연결을 확인해 주세요.'; } };
+$('#bRule').onclick = () => { $('#ruA').value = S.rule?.a || ''; $('#ruB').value = S.rule?.b || ''; const c = rule(R.on ? R.players.map(p => p.name) : names()); $('#ruM').textContent = c ? c.miss.length ? `아직 참석자에 없는 이름: ${c.miss.join(', ')}` : '적은 이름이 모두 참석자에 있어요.' : ''; $('#ruleD').showModal(); };
+$('#ruleF').onsubmit = e => { e.preventDefault(); const a = $('#ruA').value.trim(), b = $('#ruB').value.trim(); if (!a !== !b) { $('#ruM').textContent = '두 칸을 모두 적어 주세요.'; return; } S.rule = a ? { a, b } : null; ruleNew = false; save(); $('#ruleD').close(); drawSetup(); };
+$('#ruX').onclick = () => { S.rule = null; ruleNew = false; save(); $('#ruleD').close(); drawSetup(); };
 $('#qrX').onclick = () => $('#dlg').close();
 
 /* ---------- 시작 ---------- */
+try { if (location.hash.startsWith('#c=')) { const [a, b] = dec(location.hash.slice(3)); S.rule = { a:String(a).slice(0, 60), b:String(b).slice(0, 200) }; ruleNew = true; save(); history.replaceState(null, '', location.href.split('#')[0]); } } catch (e) {} // 진행자 전용 링크로 받은 배정 조건
 let shared = null; try { if (location.hash.startsWith('#r=')) shared = unpack(location.hash.slice(3)); } catch (e) {}
 if (shared) { // QR로 들어온 사람: 자리표만 보여 줘요
   S.result = shared; finish(); $('#seg').hidden = true; $('#bar').hidden = true; $('#info').textContent = '내 이름을 눌러 보세요';
-  $('#mapP').onclick = e => { const s = e.target.closest('.seat.on'); if (!s) return; document.querySelectorAll('.me').forEach(m => m.classList.remove('me')); s.classList.add('me'); const k = +s.dataset.k, t = tableOf(shared.tables, k); $('#info').textContent = `${seated(shared)[k].name}님은 ${t + 1}번 테이블이에요`; };
+  $('#mapP').onclick = e => { const s = e.target.closest('.seat.on'); if (!s) return; document.querySelectorAll('.me').forEach(m => m.classList.remove('me')); s.classList.add('me'); const k = +s.dataset.k, t = tableOf(shared.tables, k); $('#info').textContent = `${seated(shared)[k].name}님은 ${t + 1}번 테이블 ${k + 1}번 자리예요`; };
 } else if (/^[a-z0-9]{6}$/.test(new URLSearchParams(location.search).get('r') || '')) { // 링크로 들어온 참석자 (방을 만든 기기면 진행자)
   const code = new URLSearchParams(location.search).get('r'); $('#setup').hidden = true; $('#seg').hidden = true; $('#bar').hidden = true; $('#info').textContent = '들어가는 중이에요';
   (async () => { try { await connect(); const m = await DB.get(`rooms/S${code}/meta`); $('#bar').hidden = false; const h = new URLSearchParams(location.search).get('h'); if (m && h && h === m.h) { S.room = code; const p = new URLSearchParams(location.search).get('p') || ''; if (/^[a-z0-9]{10}$/.test(p)) S.pid = p; save(); } // 진행자의 이름(내 공)도 새 기기로 이어져요
