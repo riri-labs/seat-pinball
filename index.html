@@ -136,10 +136,15 @@ dialog p{margin:8px 0 16px;color:var(--tx2);line-height:1.5}
   .qrow .btn{flex:1}
   .map{--cols:1!important}
   body.play:not(.done) .map{--cols:2!important}
-  body.done .seat{height:52px}
-  body.done .row:has(.seat:nth-child(3)) .e{display:none}
-  body.done .map,#mapS{row-gap:30px}
+  #mapS{row-gap:30px}
 }
+/* 종료 화면 자리표: 윗줄에 번호, 아랫줄에 이름. 글씨가 칸 너비에 맞춰 줄어들어 이름이 잘리지 않아요 */
+body.done #app{height:auto;min-height:100vh}
+body.done .seat{container-type:inline-size;flex-wrap:wrap;align-content:center;gap:2px 5px;height:clamp(66px,10.5vh,104px)}
+body.done .seat .k{font-size:clamp(15px,2.3vh,22px);line-height:1.1}
+body.done .seat .e{font-size:clamp(15px,2.3vh,22px)}
+body.done .seat .n{flex:0 0 100%;text-align:center;overflow:visible;line-height:1.15;font-size:clamp(20px,4vh,38px);font-size:min(clamp(20px,4vh,38px),calc(92cqi / var(--len)))}
+@media (max-width:700px){ body.done .map{--cols:1!important;row-gap:26px} body.done .row{gap:6px} }
 </style>
 </head>
 <body>
@@ -338,7 +343,7 @@ function rule(list){ const a = words(S.rule?.a), b = words(S.rule?.b); if (!a.le
   return { A, B, miss:[...a, ...b].filter(w => !f(w).length) }; }
 /* 핀볼 한 판을 먼저 돌린 뒤, 어느 공이 누구인지를 조건에 맞을 때까지 다시 섞어요. 공의 움직임은 그대로예요. 못 맞추면 null */
 function draw(list, tables){
-  const c = rule(list.map(p => p.name)), rec = PB.record(list, tables), n = list.length; if (!c || !c.A.length || !c.B.length) return rec;
+  const c = rule(list.map(p => p.name)), rec = PB.record(list, tables), n = list.length; if (!c || !c.B.length) return rec;
   const T = []; rec.fins.forEach(([i, , t]) => T[i] = t); const q = list.map((_, i) => i); let hit = false; // q[사람] = 그 사람이 맡을 공
   for (let k = 0; k < 20000 && !hit; k++) { for (let i = n - 1; i > 0; i--) { const j = rnd(i + 1); [q[i], q[j]] = [q[j], q[i]]; }
     const at = c.B.map(i => T[q[i]]); if (c.A.some(i => at.includes(T[q[i]]))) continue;
@@ -369,7 +374,7 @@ const Snd = { c:null,
 function mapHtml(tables, seated, opt = {}){
   let no = 0;
   return tables.map((n, t) => {
-    const seat = () => { const k = no++, p = seated[k]; return p ? `<div class="seat on" data-k="${k}" style="--c:${p.color}"><span class="k">${k + 1}번</span><span class="e">${p.char}</span><span class="n">${esc(p.name)}</span></div>`
+    const seat = () => { const k = no++, p = seated[k]; return p ? `<div class="seat on" data-k="${k}" style="--c:${p.color}"><span class="k">${k + 1}번</span><span class="e">${p.char}</span><span class="n" style="--len:${Math.max(2, [...p.name].length)}">${esc(p.name)}</span></div>`
       : `<div class="seat" data-k="${k}"><span class="no">${k + 1}</span></div>`; };
     const up = Math.ceil(n / 2), a = Array.from({ length:up }, seat).join(''), b = Array.from({ length:n - up }, seat).join('');
     return `<div class="tb"><div class="row">${a}</div><div class="desk">${opt.edit ? `<button data-t="${t}" data-d="-1" aria-label="${t + 1}번 테이블 자리 줄이기">−</button>` : ''}<span>${t + 1}번 테이블${opt.edit ? ` ${n}명` : ''}</span>${opt.edit ? `<button data-t="${t}" data-d="1" aria-label="${t + 1}번 테이블 자리 늘리기">+</button>` : ''}</div><div class="row">${b}</div></div>`;
@@ -377,7 +382,7 @@ function mapHtml(tables, seated, opt = {}){
 }
 const setCols = (el, n) => el.style.setProperty('--cols', n <= 1 ? 1 : n <= 6 ? 2 : 3);
 const seatEl = k => $(`#mapP .seat[data-k="${k}"]`);
-function sit(k, p){ const s = seatEl(k); if (!s) return; s.className = 'seat on pop'; s.style.setProperty('--c', p.color); s.innerHTML = `<span class="k">${k + 1}번</span><span class="e">${p.char}</span><span class="n">${esc(p.name)}</span>`; }
+function sit(k, p){ const s = seatEl(k); if (!s) return; s.className = 'seat on pop'; s.style.setProperty('--c', p.color); s.innerHTML = `<span class="k">${k + 1}번</span><span class="e">${p.char}</span><span class="n" style="--len:${Math.max(2, [...p.name].length)}">${esc(p.name)}</span>`; }
 
 /* 지우는 버튼은 한 번 더 눌러야 움직여요 (실수 방지) */
 function twice(b, ask, fn){ if (b.dataset.sure) { delete b.dataset.sure; b.textContent = b.dataset.t0; fn(); return; }
